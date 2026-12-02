@@ -1,0 +1,94 @@
+# Flutter package pipeline: test changes, tag new versions, then publish and release.
+name: Flutter package pipeline
+run-name: ${{ github.ref_name }}
+
+on:
+  pull_request: # Validate changes before they are merged.
+  push:
+    branches: [main]
+    tags: ["v*"] # The PAT-created tag starts the publish run.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Rehearse publishing and tag creation without changing anything"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Step 1: Test the package without uploading it. This reuses Open Flows' Flutter
+  # publishing workflow, which also runs formatting, analysis, and tests.
+  test:
+    name: Test package
+    if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+    uses: KMM-ZONE/open-flows/.github/workflows/publish-flutter.yml@v1
+    with:
+      runner: macos-15
+      flutter_channel: stable
+      check_format: true
+      analyze_paths: lib test
+      verify_tag: false
+      skip_if_published: false
+      dry_run: true
+
+  # Step 2: Compare pubspec.yaml with existing tags on main.
+  check_version:
+    name: Check package version
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: KMM-ZONE/open-flows/.github/workflows/check-version.yml@v1
+    with:
+      version_file: pubspec.yaml
+
+  # Step 3: Create the tag only when tests pass and the version is new.
+  # RELEASE_TOKEN allows the tag push to trigger the publish workflow.
+  create_tag:
+    name: Create tag
+    needs: [test, check_version]
+    if: ${{ needs.check_version.outputs.bumped == 'true' }}
+    permissions:
+      contents: write
+    uses: KMM-ZONE/open-flows/.github/workflows/manage-tag.yml@v1
+    with:
+      operation: create-tag
+      tag: ${{ needs.check_version.outputs.tag }}
+      sha: ${{ github.sha }}
+      dry_run: ${{ inputs.dry_run || false }}
+    secrets:
+      token: ${{ secrets.RELEASE_TOKEN }}
+
+  # Step 4: Publish tag runs; manual runs on main can rehearse in dry-run mode.
+  publish:
+    name: Publish package
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.dry_run) }}
+    uses: KMM-ZONE/open-flows/.github/workflows/publish-flutter.yml@v1
+    with:
+      runner: macos-15
+      flutter_channel: stable
+      check_format: true
+      analyze_paths: lib test
+      verify_tag: true
+      dry_run: ${{ inputs.dry_run || false }}
+
+  # Step 5: Create the GitHub Release only after pub.dev publishing succeeds.
+  release:
+    name: Create GitHub Release
+    needs: publish
+    if: ${{ needs.publish.result == 'success' && github.ref_type == 'tag' && inputs.dry_run != true }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release
+        uses: KMM-ZONE/open-flows/actions/github-release@v1
+        with:
+          tag: ${{ github.ref_name }}
+          version: ${{ needs.publish.outputs.version }}
+          title: tflite_core ${{ github.ref_name }}

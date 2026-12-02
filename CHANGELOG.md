@@ -1,3 +1,6 @@
+## 0.12.14 (December 02, 2026)
+- `pipeline` added from **[KMM-ZONE/open-flows](https://github.com/KMM-ZONE/open-flows)**
+
 ## 0.12.13 (November 26, 2026)
 - `flutter-ci` pipeline updated and some other minor corrections made.
 
