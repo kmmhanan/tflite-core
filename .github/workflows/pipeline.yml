@@ -1,6 +1,6 @@
 # Flutter package pipeline: test changes, tag new versions, then publish and release.
 name: Flutter package pipeline
-run-name: ${{ github.ref_name }}
+run-name: ${{ github.event.head_commit.message || github.event.pull_request.title || github.ref_name }}
 
 on:
   pull_request: # Validate changes before they are merged.
